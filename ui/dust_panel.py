@@ -326,14 +326,23 @@ class DustPanel(QWidget):
         self.lbl_stats = QLabel("等待扫描")
         self.lbl_stats.setObjectName("subtitleLabel")
         summary.addWidget(self.lbl_stats, 1)
+        layout.addLayout(summary)
+        selection = QHBoxLayout()
+        selection.addStretch()
         self.btn_check_visible = QPushButton("勾选可见")
-        self.btn_check_visible.setToolTip("勾选可见候选。五官和疑似场景线候选需逐项核对。")
+        self.btn_check_visible.setToolTip("勾选可见候选，跳过五官、疑似场景线和模型补检候选。")
+        self.btn_force_check_visible = QPushButton("强制多选")
+        self.btn_force_check_visible.setObjectName("textBtn")
+        self.btn_force_check_visible.setEnabled(False)
+        self.btn_force_check_visible.setToolTip("勾选当前筛选列表中的全部候选，包括五官、场景线和模型补检。选好后点击「修复所选」。")
+        self.btn_force_check_visible.clicked.connect(lambda: self._select_visible(True, force=True))
         self.btn_uncheck_visible = QPushButton("清空勾选")
         for button, value in ((self.btn_check_visible, True), (self.btn_uncheck_visible, False)):
             button.setObjectName("textBtn")
             button.clicked.connect(lambda _, enabled=value: self._select_visible(enabled))
-            summary.addWidget(button)
-        layout.addLayout(summary)
+        for button in (self.btn_check_visible, self.btn_force_check_visible, self.btn_uncheck_visible):
+            selection.addWidget(button)
+        layout.addLayout(selection)
 
         repair = QHBoxLayout()
         self.combo_method = InspectionComboBox()
@@ -471,6 +480,10 @@ class DustPanel(QWidget):
 
     def _update_stats(self):
         checked = sum(item.selected for item in self._items.values())
+        self.btn_force_check_visible.setEnabled(any(
+            not self._items[self.dust_list.item(index).data(Qt.UserRole)].selected
+            for index in range(self.dust_list.count())
+        ))
         self.btn_remove.setEnabled(checked > 0)
         self.btn_ignore_selected.setEnabled(checked > 0)
         if not self._detected:
@@ -489,12 +502,12 @@ class DustPanel(QWidget):
             self._update_stats()
         self.dust_reviewed.emit(dust_id)
 
-    def _select_visible(self, checked):
+    def _select_visible(self, checked, *, force=False):
         self.dust_list.blockSignals(True)
         for index in range(self.dust_list.count()):
             row = self.dust_list.item(index)
             item = self._items[row.data(Qt.UserRole)]
-            if checked and item.requires_review:
+            if checked and item.requires_review and not force:
                 continue
             row.setCheckState(Qt.Checked if checked else Qt.Unchecked)
             item.selected = checked

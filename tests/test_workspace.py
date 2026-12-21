@@ -625,6 +625,71 @@ class WorkspaceTest(unittest.TestCase):
             self.assertFalse(window._dust_items[2].selected)
             window.close()
 
+    def test_force_multi_select_repairs_remaining_candidates_after_first_pass(self):
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as directory, patch("ui.main_window.Config", lambda: Config(directory)):
+            image = np.full((180, 280, 3), 110, np.uint8)
+            items = []
+            for index in range(31):
+                x, y = 15 + index % 8 * 30, 15 + index // 8 * 30
+                image[y:y + 5, x:x + 5] = 240
+                item = DustItem(index + 1, x, y, 5, 5, 25, x + 2, y + 2)
+                if 1 <= index <= 10:
+                    item.face_protected = True
+                elif 11 <= index <= 20:
+                    item.dust_type, item.scene_line = "scratch", True
+                elif index > 20:
+                    item.dust_type, item.learned_fiber = "fiber", True
+                items.append(item)
+            path = Path(directory) / "scan.png"
+            self.assertTrue(cv2.imwrite(str(path), image))
+
+            def wait(window):
+                deadline = time.monotonic() + 5
+                while window._job is not None and time.monotonic() < deadline:
+                    app.processEvents()
+                    time.sleep(0.01)
+                app.processEvents()
+                self.assertIsNone(window._job)
+
+            window = MainWindow()
+            self.addCleanup(window._stop_workers)
+            self.addCleanup(window.close)
+            window.show()
+            panel = window.dust_panel
+            self.assertFalse(panel.btn_force_check_visible.isEnabled())
+            window.file_panel.load_files([path])
+            wait(window)
+            window._on_detection_finished(items, None)
+            self.assertEqual(sum(item.selected for item in window._dust_items), 1)
+            panel.btn_remove.click()
+            wait(window)
+            self.assertEqual(len(window._dust_items), 30)
+            panel.btn_check_visible.click()
+            self.assertFalse(any(item.selected for item in window._dust_items))
+
+            panel.combo_filter.setCurrentIndex(panel.combo_filter.findData("fiber"))
+            panel.btn_force_check_visible.click()
+            self.assertEqual(sum(item.selected for item in window._dust_items), 20)
+            self.assertFalse(any(item.selected for item in window._dust_items if item.face_protected))
+            self.assertFalse(panel.btn_force_check_visible.isEnabled())
+            panel.btn_uncheck_visible.click()
+            self.assertFalse(any(item.selected for item in window._dust_items))
+            panel.combo_filter.setCurrentIndex(panel.combo_filter.findData("checked"))
+            self.assertFalse(panel.btn_force_check_visible.isEnabled())
+            panel.combo_filter.setCurrentIndex(panel.combo_filter.findData("all"))
+            panel.btn_force_check_visible.click()
+            self.assertTrue(all(item.selected for item in window._dust_items))
+            panel.dust_list.item(0).setCheckState(Qt.Unchecked)
+            self.assertEqual(sum(item.selected for item in window._dust_items), 29)
+            panel.btn_remove.click()
+            wait(window)
+            self.assertEqual([item.id for item in window._dust_items], [2])
+            window._undo()
+            self.assertEqual(len(window._dust_items), 30)
+            self.assertEqual(sum(item.selected for item in window._dust_items), 29)
+            np.testing.assert_array_equal(window._original_image, image)
+
     def test_review_and_pixel_history(self):
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as directory:
