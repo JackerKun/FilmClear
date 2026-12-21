@@ -99,6 +99,20 @@ QPushButton#textBtn {
     font-size: 11px;
 }
 QPushButton#textBtn:hover { color: $text; background: $hover; }
+QFrame#candidateSelectionBar {
+    background: $panel; border: 1px solid $line; border-radius: 8px;
+}
+QPushButton#candidateSelectionBtn {
+    background: transparent; color: $text; border: 1px solid transparent;
+    border-radius: 5px; min-height: 28px; padding: 2px 3px; font-size: 12px;
+}
+QPushButton#candidateSelectionBtn:hover { background: $hover; }
+QPushButton#candidateSelectionBtn:pressed { background: $selection; }
+QPushButton#candidateSelectionBtn:focus { border-color: $accent_line; }
+QPushButton#candidateSelectionBtn:checked {
+    background: $selection; border-color: $accent_line;
+}
+QPushButton#candidateSelectionBtn:disabled { color: $muted; }
 QPushButton#photoFilterBtn {
     background: $surface;
     color: $muted;

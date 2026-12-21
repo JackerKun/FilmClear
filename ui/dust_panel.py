@@ -148,17 +148,48 @@ class CandidatePreview(QWidget):
 
 class CandidateList(QListWidget):
     hover_changed = Signal(int)
+    checks_requested = Signal(object, bool)
 
     def __init__(self):
         super().__init__()
         self.setMouseTracking(True)
         self.setUniformItemSizes(True)
         self._hover_id = -1
+        self._anchor = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(lambda: self._set_hover(-1))
         self.itemEntered.connect(self._enter_item)
         self.viewportEntered.connect(lambda: self._timer.start(80))
+
+    def clear(self):
+        self._anchor = None
+        super().clear()
+
+    def _toggle_row(self, row, modifiers):
+        ids = [self.item(index).data(Qt.UserRole) for index in range(self.count())]
+        if self._anchor in ids and modifiers & Qt.ShiftModifier:
+            first, last = sorted((ids.index(self._anchor), row))
+            self.checks_requested.emit(ids[first:last + 1], True)
+        else:
+            self._anchor = ids[row]
+            self.checks_requested.emit([ids[row]], self.item(row).checkState() != Qt.Checked)
+
+    def mousePressEvent(self, event):
+        index = self.indexAt(event.position().toPoint())
+        if event.button() == Qt.LeftButton and index.isValid():
+            self.setCurrentRow(index.row())
+            self.itemClicked.emit(self.item(index.row()))
+            self._toggle_row(index.row(), event.modifiers())
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
     def _set_hover(self, value):
         if value != self._hover_id:
@@ -316,6 +347,7 @@ class DustPanel(QWidget):
         layout.addLayout(filters)
 
         self.dust_list = CandidateList()
+        self.dust_list.checks_requested.connect(self._select_candidates)
         self.dust_list.itemChanged.connect(self._on_item_changed)
         self.dust_list.currentItemChanged.connect(self._on_current_changed)
         self.dust_list.itemClicked.connect(self._on_item_clicked)
@@ -326,23 +358,29 @@ class DustPanel(QWidget):
         self.lbl_stats = QLabel("等待扫描")
         self.lbl_stats.setObjectName("subtitleLabel")
         summary.addWidget(self.lbl_stats, 1)
+        selection_hint = QLabel("Shift 连选")
+        selection_hint.setObjectName("subtitleLabel")
+        summary.addWidget(selection_hint)
         layout.addLayout(summary)
-        selection = QHBoxLayout()
-        selection.addStretch()
+        selection_bar = QFrame()
+        selection_bar.setObjectName("candidateSelectionBar")
+        selection = QHBoxLayout(selection_bar)
+        selection.setContentsMargins(3, 3, 3, 3)
+        selection.setSpacing(2)
         self.btn_check_visible = QPushButton("勾选可见")
         self.btn_check_visible.setToolTip("勾选可见候选，跳过五官、疑似场景线和模型补检候选。")
-        self.btn_force_check_visible = QPushButton("强制多选")
-        self.btn_force_check_visible.setObjectName("textBtn")
+        self.dust_list.setToolTip("点击候选行勾选或取消，按住 Shift 点击可连选一段，包含待核对候选。")
+        self.btn_force_check_visible = QPushButton("强制全选")
         self.btn_force_check_visible.setEnabled(False)
-        self.btn_force_check_visible.setToolTip("勾选当前筛选列表中的全部候选，包括五官、场景线和模型补检。选好后点击「修复所选」。")
+        self.btn_force_check_visible.setToolTip("勾选当前筛选列表中的全部候选，包括五官、场景线和模型补检。")
         self.btn_force_check_visible.clicked.connect(lambda: self._select_visible(True, force=True))
         self.btn_uncheck_visible = QPushButton("清空勾选")
         for button, value in ((self.btn_check_visible, True), (self.btn_uncheck_visible, False)):
-            button.setObjectName("textBtn")
             button.clicked.connect(lambda _, enabled=value: self._select_visible(enabled))
         for button in (self.btn_check_visible, self.btn_force_check_visible, self.btn_uncheck_visible):
-            selection.addWidget(button)
-        layout.addLayout(selection)
+            button.setObjectName("candidateSelectionBtn")
+            selection.addWidget(button, 1)
+        layout.addWidget(selection_bar)
 
         repair = QHBoxLayout()
         self.combo_method = InspectionComboBox()
@@ -503,11 +541,18 @@ class DustPanel(QWidget):
         self.dust_reviewed.emit(dust_id)
 
     def _select_visible(self, checked, *, force=False):
+        ids = [self.dust_list.item(index).data(Qt.UserRole) for index in range(self.dust_list.count())]
+        if checked and not force:
+            ids = [dust_id for dust_id in ids if not self._items[dust_id].requires_review]
+        self._select_candidates(ids, checked)
+
+    def _select_candidates(self, ids, checked):
+        ids = set(ids)
         self.dust_list.blockSignals(True)
         for index in range(self.dust_list.count()):
             row = self.dust_list.item(index)
             item = self._items[row.data(Qt.UserRole)]
-            if checked and item.requires_review and not force:
+            if item.id not in ids:
                 continue
             row.setCheckState(Qt.Checked if checked else Qt.Unchecked)
             item.selected = checked
